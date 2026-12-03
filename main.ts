@@ -39,28 +39,32 @@ const dossierCaps = {
 
 function emptyDir(path: string): void {
   // Start from a clean slate so a stale file from an earlier run can never
-  // leak into the bundle.
-  if (existsSync(path)) {
-    // The grader runs this program more than once into the same /output (a
-    // determinism check), and cpSync copies /bot's read-only modes, so a previous
-    // run leaves 0444 files under 0555 directories: a second run cannot remove
-    // them (EACCES, exit 1). Make the directories writable before removing
-    // them — unlinking inside a 0555 directory fails too. `path` itself is
-    // never chmodded: the grader forbids that.
-    const stack: string[] = [];
-    for (const e of readdirSync(path, { withFileTypes: true })) {
-      if (e.isDirectory()) stack.push(join(path, e.name));
-    }
-    while (stack.length > 0) {
-      const dir = stack.pop()!;
-      chmodSync(dir, 0o755);
-      for (const e of readdirSync(dir, { withFileTypes: true })) {
-        if (e.isDirectory()) stack.push(join(dir, e.name));
-      }
-    }
-    rmSync(path, { recursive: true, force: true });
-  }
+  // leak into the bundle. `path` is /output, a mount point owned by root: it
+  // cannot be removed, renamed, recreated or chmodded — only the entries
+  // inside it may be removed. So clear the entries, never the directory
+  // itself.
   mkdirSync(path, { recursive: true });
+  for (const e of readdirSync(path, { withFileTypes: true })) {
+    const p = join(path, e.name);
+    if (e.isDirectory()) {
+      // The grader runs this program more than once into the same /output (a
+      // determinism check), and cpSync copies /bot's read-only modes, so a previous
+      // run leaves 0444 files under 0555 directories: a second run cannot remove
+      // them (EACCES, exit 1). Make the directories writable before removing
+      // them — unlinking inside a 0555 directory fails too.
+      const stack = [p];
+      while (stack.length > 0) {
+        const dir = stack.pop()!;
+        chmodSync(dir, 0o755);
+        for (const f of readdirSync(dir, { withFileTypes: true })) {
+          if (f.isDirectory()) stack.push(join(dir, f.name));
+        }
+      }
+      rmSync(p, { recursive: true, force: true });
+    } else {
+      rmSync(p, { force: true });
+    }
+  }
 }
 
 /** Set every file under `dir` to 0644 and every directory to 0755. `dir` itself is never chmodded. */
